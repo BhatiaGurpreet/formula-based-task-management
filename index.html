@@ -1,0 +1,1105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Focus — Personal Tasks</title>
+<meta name="description" content="A minimal personal task manager with weighted priorities. Works offline.">
+<meta name="theme-color" content="#f6f7f9">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Focus">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<script>
+  (function () {
+    var t = localStorage.getItem('focus.theme') || 'system';
+    var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  })();
+</script>
+<style>
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --surface-2: #eef0f3; --text: #111827; --muted: #6b7280;
+    --line: #e5e7eb; --accent: #2563eb; --accent-soft: #e0e9fd; --accent-text: #ffffff;
+    --danger: #dc2626; --ok: #16a34a; --shadow: 0 1px 2px rgba(17,24,39,.06), 0 1px 1px rgba(17,24,39,.04);
+    --shadow-lg: 0 10px 30px rgba(17,24,39,.18);
+    --u1: #9ca3af; --u2: #f59e0b; --u3: #ef4444;
+    --radius: 14px;
+    --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+    color-scheme: light;
+  }
+  [data-theme="dark"] {
+    --bg: #0f1115; --surface: #181b21; --surface-2: #22262e; --text: #e8eaed; --muted: #9aa0a9;
+    --line: #2a2f38; --accent: #5b8cff; --accent-soft: #1e2a47; --accent-text: #0b1020;
+    --danger: #f87171; --ok: #4ade80; --shadow: none; --shadow-lg: 0 10px 30px rgba(0,0,0,.5);
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; overscroll-behavior: none;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+  svg { display: block; }
+  .app {
+    max-width: 520px; margin: 0 auto; height: 100%;
+    display: flex; flex-direction: column; position: relative; overflow: hidden;
+  }
+
+  /* Header */
+  header {
+    position: relative; z-index: 5; background: var(--bg); flex: none;
+    padding: calc(var(--safe-t) + 10px) 14px 10px; display: flex; align-items: center; gap: 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .icon-btn { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: var(--text); flex: none; }
+  .icon-btn:active { background: var(--surface-2); }
+  .header-titles { flex: 1; min-width: 0; }
+  header h1 { font-size: 21px; font-weight: 700; letter-spacing: -.02em; margin: 0; display: flex; align-items: baseline; }
+  header .count { color: var(--muted); font-weight: 500; font-size: 15px; margin-left: 6px; }
+
+  /* Continuous roll indicators in header */
+  .roll-dots {
+    display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+    background: var(--surface-2); border-radius: 20px; border: 1px solid var(--line); flex: none;
+  }
+  .roll-dot {
+    width: 8px; height: 8px; border-radius: 4px; background: var(--muted); opacity: .45;
+    transition: all .24s cubic-bezier(.16, 1, .3, 1); cursor: pointer; padding: 0;
+  }
+  .roll-dot.active {
+    width: 22px; opacity: 1; background: var(--accent);
+  }
+
+  /* Main & Viewport */
+  main {
+    flex: 1; min-height: 0; position: relative; overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .roll-viewport {
+    flex: 1; min-height: 0; position: relative; overflow: hidden; width: 100%;
+    touch-action: pan-y;
+  }
+  .roll-viewport.is-swiping {
+    user-select: none; -webkit-user-select: none;
+  }
+  .stage-pane {
+    position: absolute; inset: 0;
+    overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 10px 14px calc(var(--safe-b) + 160px);
+    will-change: transform;
+    touch-action: pan-y;
+  }
+  .sort-hint { padding: 0 6px 10px; color: var(--muted); font-size: 13px; font-weight: 500; }
+
+  /* List & Cards */
+  .list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+    display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 10px;
+    animation: pop .18s ease-out;
+  }
+  @keyframes pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .check {
+    flex: none; width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--line);
+    display: grid; place-items: center; color: transparent; transition: .15s;
+  }
+  .check:active { transform: scale(.9); }
+  .check.on { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .body { flex: 1; min-width: 0; text-align: left; }
+  .title { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
+  .card.done .title { color: var(--muted); text-decoration: line-through; }
+  .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 4px; font-size: 13px; color: var(--muted); }
+  .meta span { display: inline-flex; align-items: center; gap: 4px; }
+  .dots { display: inline-flex; gap: 2px; }
+  .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); }
+  .u1 .dots i:nth-child(-n+1) { background: var(--u1); }
+  .u2 .dots i:nth-child(-n+2) { background: var(--u2); }
+  .u3 .dots i:nth-child(-n+3) { background: var(--u3); }
+  .side { flex: none; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+  .score {
+    font-variant-numeric: tabular-nums; font-weight: 700; font-size: 14px; color: var(--accent);
+    background: var(--accent-soft); padding: 3px 8px; border-radius: 8px; min-width: 44px; text-align: center;
+  }
+  .move {
+    display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 600; color: var(--muted);
+    padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line);
+  }
+  .move:active { background: var(--surface-2); }
+
+  .empty { text-align: center; color: var(--muted); padding: 60px 24px; }
+  .empty svg { margin: 0 auto 14px; opacity: .5; }
+  .empty strong { display: block; color: var(--text); font-size: 17px; margin-bottom: 4px; }
+  .empty-btn {
+    display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px;
+    background: var(--surface-2); color: var(--accent); font-weight: 600; font-size: 14px;
+    border-radius: 12px; margin-top: 14px; transition: background .15s;
+  }
+  .empty-btn:active { background: var(--accent-soft); }
+
+  /* Floating Action Stack (Folder Menu + Folder Button + FAB) */
+  .fab-stack {
+    position: fixed; z-index: 25;
+    right: max(16px, calc(50% - 260px + 16px));
+    bottom: calc(var(--safe-b) + 24px);
+    display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+    pointer-events: none;
+  }
+  .fab-stack > * { pointer-events: auto; }
+
+  /* Folder Button (just above new task icon) */
+  .folder-btn {
+    width: 50px; height: 50px; border-radius: 16px;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--line); box-shadow: var(--shadow-lg);
+    display: grid; place-items: center;
+    transition: transform .14s ease, background .15s ease, color .15s ease, border-color .15s ease;
+    position: relative;
+  }
+  .folder-btn:active { transform: scale(.92); }
+  .folder-btn.open {
+    background: var(--accent); color: var(--accent-text); border-color: var(--accent);
+  }
+  .folder-btn .icon-folder-open { display: none; }
+  .folder-btn.open .icon-folder-closed { display: none; }
+  .folder-btn.open .icon-folder-open { display: block; }
+
+  /* FAB (New task icon) */
+  .fab {
+    width: 56px; height: 56px; border-radius: 18px;
+    background: var(--accent); color: var(--accent-text);
+    display: grid; place-items: center; box-shadow: var(--shadow-lg);
+    transition: transform .12s ease;
+  }
+  .fab:active { transform: scale(.92); }
+
+  /* Collapsible Folder-like Menu (opens vertically) */
+  .folder-menu {
+    width: 215px; background: var(--surface);
+    border: 1px solid var(--line); border-radius: 18px;
+    box-shadow: 0 12px 36px rgba(0,0,0,.15), var(--shadow-lg);
+    overflow: hidden;
+    opacity: 0; pointer-events: none;
+    transform: translateY(14px) scale(0.92);
+    transform-origin: bottom right;
+    transition: opacity .2s ease, transform .24s cubic-bezier(.16, 1, .3, 1);
+    display: flex; flex-direction: column;
+  }
+  .folder-menu.open {
+    opacity: 1; pointer-events: auto;
+    transform: translateY(0) scale(1);
+  }
+  .folder-header {
+    background: var(--surface-2); border-bottom: 1px solid var(--line);
+    padding: 8px 12px 7px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .folder-tab-lip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+    color: var(--muted);
+  }
+  .folder-close-btn {
+    width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center;
+    color: var(--muted);
+  }
+  .folder-close-btn:active { background: var(--line); color: var(--text); }
+  .folder-items { padding: 6px; display: flex; flex-direction: column; gap: 3px; }
+  .folder-item {
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 12px; border-radius: 12px;
+    font-weight: 600; font-size: 14px; color: var(--text);
+    transition: background-color .12s, color .12s; width: 100%; text-align: left;
+  }
+  .folder-item:active { background: var(--surface-2); }
+  .folder-item.active { background: var(--accent-soft); color: var(--accent); }
+  .folder-item-icon { display: grid; place-items: center; color: var(--muted); flex: none; }
+  .folder-item.active .folder-item-icon { color: var(--accent); }
+  .folder-item-label { flex: 1; min-width: 0; }
+  .folder-badge {
+    flex: none; min-width: 20px; height: 20px; padding: 0 6px;
+    border-radius: 10px; background: var(--surface-2); color: var(--muted);
+    font-size: 11px; font-weight: 700; display: grid; place-items: center;
+  }
+  .folder-item.active .folder-badge { background: var(--accent); color: var(--accent-text); }
+  .folder-divider { height: 1px; background: var(--line); margin: 3px 6px; }
+
+  /* Scrims */
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 20; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .scrim.open { opacity: 1; pointer-events: auto; }
+  .scrim.folder-scrim { z-index: 24; background: rgba(0,0,0,.15); }
+
+  /* Drawer */
+  .drawer {
+    position: fixed; top: 0; bottom: 0; left: 0; width: min(84vw, 320px); z-index: 26; background: var(--surface);
+    transform: translateX(-102%); transition: transform .22s ease; display: flex; flex-direction: column;
+    padding: calc(var(--safe-t) + 18px) 12px calc(var(--safe-b) + 60px); box-shadow: var(--shadow-lg);
+  }
+  .drawer.open { transform: none; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 18px; font-weight: 700; font-size: 18px; }
+  .brand img { width: 32px; height: 32px; border-radius: 9px; }
+  .menu-item { width: 100%; display: flex; align-items: center; gap: 14px; padding: 12px; border-radius: 12px; font-weight: 500; text-align: left; }
+  .menu-item:active, .menu-item.active { background: var(--surface-2); }
+  .menu-item .right { margin-left: auto; color: var(--muted); font-size: 14px; }
+  .menu-label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 18px 12px 8px; font-weight: 600; }
+  .drawer hr { border: 0; border-top: 1px solid var(--line); margin: 10px 4px; }
+  .drawer .foot { margin-top: auto; padding: 0 12px; color: var(--muted); font-size: 12px; }
+
+  /* Segmented */
+  .seg { display: flex; background: var(--surface-2); border-radius: 11px; padding: 3px; gap: 2px; }
+  .seg button { flex: 1; padding: 8px 4px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--muted); }
+  .seg button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+  [data-theme="dark"] .seg button.on { background: #343a45; }
+  .drawer .seg { margin: 0 8px; }
+
+  /* Sheet */
+  .sheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; margin: 0 auto; max-width: 520px;
+    background: var(--surface); border-radius: 22px 22px 0 0; padding: 10px 18px calc(var(--safe-b) + 64px);
+    transform: translateY(105%); transition: transform .24s cubic-bezier(.2,.8,.2,1); box-shadow: var(--shadow-lg);
+    max-height: 92vh; overflow-y: auto;
+  }
+  .sheet.open { transform: none; }
+  .scrim.sheet-scrim { z-index: 30; }
+  .grip { width: 40px; height: 5px; border-radius: 3px; background: var(--line); margin: 0 auto 12px; }
+  .sheet h2 { margin: 0 0 14px; font-size: 18px; display: flex; align-items: center; justify-content: space-between; }
+  .field { margin-bottom: 16px; }
+  .field > label, .field > .lbl { display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 7px; }
+  .field > label b, .field > .lbl b { color: var(--text); }
+  input[type="text"], input[type="number"] {
+    width: 100%; font: inherit; font-size: 17px; color: var(--text); background: var(--surface-2);
+    border: 1.5px solid transparent; border-radius: 12px; padding: 12px 14px; outline: none;
+  }
+  input[type="text"]:focus, input[type="number"]:focus { border-color: var(--accent); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); height: 28px; }
+  .stepper { display: flex; gap: 8px; }
+  .stepper button { width: 50px; flex: none; border-radius: 12px; background: var(--surface-2); font-size: 20px; font-weight: 600; }
+  .stepper input { text-align: center; }
+  .preview { display: flex; align-items: center; justify-content: space-between; background: var(--accent-soft); color: var(--accent); border-radius: 12px; padding: 12px 14px; margin-bottom: 16px; font-size: 14px; font-weight: 600; }
+  .preview strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+  .actions { display: flex; gap: 10px; }
+  .btn { flex: 1; height: 50px; border-radius: 13px; font-weight: 700; font-size: 16px; }
+  .btn.primary { background: var(--accent); color: var(--accent-text); }
+  .btn.primary:disabled { opacity: .45; }
+  .btn.ghost { background: var(--surface-2); }
+  .btn.danger { flex: none; width: 50px; display: grid; place-items: center; background: var(--surface-2); color: var(--danger); }
+
+  /* Toast */
+  .toast {
+    position: fixed; left: 50%; bottom: calc(var(--safe-b) + 94px); transform: translate(-50%, 20px); z-index: 40;
+    background: #111827; color: #fff; padding: 10px 10px 10px 16px; border-radius: 12px; font-size: 14px;
+    display: flex; align-items: center; gap: 14px; opacity: 0; pointer-events: none; transition: .2s; box-shadow: var(--shadow-lg);
+    max-width: calc(100vw - 32px);
+  }
+  [data-theme="dark"] .toast { background: #e8eaed; color: #111827; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+  .toast button { color: #93b4ff; font-weight: 700; padding: 4px 8px; }
+  [data-theme="dark"] .toast button { color: #1d4ed8; }
+  .toast button:empty { display: none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <button class="icon-btn" id="menuBtn" aria-label="Open menu">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+    </button>
+    <div class="header-titles">
+      <h1><span id="viewTitle">In progress</span><span class="count" id="viewCount"></span></h1>
+    </div>
+    <div class="roll-dots" id="rollDots" aria-label="Stages" role="tablist">
+      <button class="roll-dot" data-stage="inbox" role="tab" aria-label="Inbox" title="Inbox"></button>
+      <button class="roll-dot" data-stage="next" role="tab" aria-label="Next" title="Next"></button>
+      <button class="roll-dot" data-stage="doing" role="tab" aria-label="In progress" title="In progress"></button>
+    </div>
+  </header>
+
+  <main id="mainContainer">
+    <div class="roll-viewport" id="rollViewport">
+      <!-- 3 continuous rolling stage panes -->
+      <div class="stage-pane" id="pane-inbox" data-stage="inbox">
+        <div class="sort-hint">Newest changes first</div>
+        <ul class="list" id="list-inbox"></ul>
+        <div id="empty-inbox"></div>
+      </div>
+      <div class="stage-pane" id="pane-next" data-stage="next">
+        <div class="sort-hint">Highest priority first</div>
+        <ul class="list" id="list-next"></ul>
+        <div id="empty-next"></div>
+      </div>
+      <div class="stage-pane" id="pane-doing" data-stage="doing">
+        <div class="sort-hint">Highest priority first</div>
+        <ul class="list" id="list-doing"></ul>
+        <div id="empty-doing"></div>
+      </div>
+      <!-- Done pane for completed archive view -->
+      <div class="stage-pane" id="pane-done" data-stage="done" style="display: none;">
+        <div class="sort-hint">Recently completed first</div>
+        <ul class="list" id="list-done"></ul>
+        <div id="empty-done"></div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<!-- Scrim for folder menu -->
+<div class="scrim folder-scrim" id="folderScrim"></div>
+
+<!-- Floating Action Stack: Folder Menu + Folder Button (just above FAB) + FAB -->
+<div class="fab-stack" id="fabStack">
+  <div class="folder-menu" id="folderMenu" role="menu" aria-label="Stages folder menu">
+    <div class="folder-header">
+      <div class="folder-tab-lip">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+        </svg>
+        <span>Folders</span>
+      </div>
+      <button class="folder-close-btn" id="folderCloseBtn" aria-label="Close menu">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="folder-items">
+      <button class="folder-item" data-view="inbox" role="menuitem">
+        <span class="folder-item-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+        </span>
+        <span class="folder-item-label">Inbox</span>
+        <span class="folder-badge" data-badge="inbox"></span>
+      </button>
+      <button class="folder-item" data-view="next" role="menuitem">
+        <span class="folder-item-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11M3 12h8M3 18h11"/><path d="m16 9 4 3-4 3"/></svg>
+        </span>
+        <span class="folder-item-label">Next</span>
+        <span class="folder-badge" data-badge="next"></span>
+      </button>
+      <button class="folder-item" data-view="doing" role="menuitem">
+        <span class="folder-item-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m10 8.5 5 3.5-5 3.5z" fill="currentColor"/></svg>
+        </span>
+        <span class="folder-item-label">In progress</span>
+        <span class="folder-badge" data-badge="doing"></span>
+      </button>
+      <div class="folder-divider"></div>
+      <button class="folder-item" data-view="done" role="menuitem">
+        <span class="folder-item-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+        </span>
+        <span class="folder-item-label">Done</span>
+        <span class="folder-badge" data-badge="done"></span>
+      </button>
+    </div>
+  </div>
+
+  <button class="folder-btn" id="folderBtn" aria-label="Toggle folders menu" aria-haspopup="true" aria-expanded="false" title="Folders">
+    <svg class="icon-folder-closed" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+    </svg>
+    <svg class="icon-folder-open" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M6 14l1.45-6.27A2 2 0 0 1 9.4 6h10.2a2 2 0 0 1 1.95 2.45l-1.5 6.55A2 2 0 0 1 18.1 16H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.93a2 2 0 0 1 1.66.9l.82 1.2A2 2 0 0 0 12.07 6H18a2 2 0 0 1 2 2v2"/>
+    </svg>
+  </button>
+
+  <button class="fab" id="fab" aria-label="Add task" title="Add task">
+    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+</div>
+
+<!-- Drawer Menu -->
+<div class="scrim" id="drawerScrim"></div>
+<aside class="drawer" id="drawer" aria-label="Menu">
+  <div class="brand"><img src="/icons/icon-192.png" alt="">Focus</div>
+  <button class="menu-item" id="doneBtn">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+    Done<span class="right" id="doneCount">0</span>
+  </button>
+  <hr>
+  <div class="menu-label">Settings · Appearance</div>
+  <div class="seg" id="themeSeg">
+    <button data-theme-opt="light">Light</button>
+    <button data-theme-opt="dark">Dark</button>
+    <button data-theme-opt="system">Auto</button>
+  </div>
+  <div class="menu-label">Data</div>
+  <button class="menu-item" id="exportBtn">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+    Export JSON
+  </button>
+  <button class="menu-item" id="importBtn">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></svg>
+    Import JSON
+  </button>
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+  <div class="foot">Stored on this device only. Works offline.</div>
+</aside>
+
+<!-- Sheet: Add / Edit Task -->
+<div class="scrim sheet-scrim" id="sheetScrim"></div>
+<form class="sheet" id="sheet" autocomplete="off">
+  <div class="grip"></div>
+  <h2><span id="sheetTitle">New task</span></h2>
+  <div class="field"><input type="text" id="fTitle" placeholder="What needs doing?" maxlength="200" aria-label="Title"></div>
+  <div class="field">
+    <label for="fValue">Value <b id="fValueOut">5</b></label>
+    <input type="range" id="fValue" min="1" max="10" step="1" value="5">
+  </div>
+  <div class="field">
+    <div class="lbl">Urgency</div>
+    <div class="seg" id="fUrgency">
+      <button type="button" data-u="1">1 · Low</button>
+      <button type="button" data-u="2">2 · Med</button>
+      <button type="button" data-u="3">3 · High</button>
+    </div>
+  </div>
+  <div class="field">
+    <label for="fEffort">Effort (hours)</label>
+    <div class="stepper">
+      <button type="button" id="effMinus" aria-label="Less effort">−</button>
+      <input type="number" id="fEffort" min="0.25" step="0.25" value="1" inputmode="decimal">
+      <button type="button" id="effPlus" aria-label="More effort">+</button>
+    </div>
+  </div>
+  <div class="field">
+    <div class="lbl">Stage</div>
+    <div class="seg" id="fStage">
+      <button type="button" data-s="inbox">Inbox</button>
+      <button type="button" data-s="next">Next</button>
+      <button type="button" data-s="doing">Doing</button>
+      <button type="button" data-s="done">Done</button>
+    </div>
+  </div>
+  <div class="preview"><div>Weighted priority</div><strong id="fScore">0</strong></div>
+  <div class="actions">
+    <button type="button" class="btn danger" id="deleteBtn" aria-label="Delete task">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+    </button>
+    <button type="button" class="btn ghost" id="cancelBtn">Cancel</button>
+    <button type="submit" class="btn primary" id="saveBtn">Save</button>
+  </div>
+</form>
+
+<div class="toast" id="toast"><span id="toastMsg"></span><button id="toastAction"></button></div>
+
+<script>
+(() => {
+  const KEY = 'focus.tasks.v1', THEME_KEY = 'focus.theme';
+  const ROLL_STAGES = ['inbox', 'next', 'doing'];
+  const VIEWS = {
+    inbox: { title: 'Inbox', hint: 'Newest changes first', next: 'next', nextLabel: 'Next' },
+    next:  { title: 'Next', hint: 'Highest priority first', next: 'doing', nextLabel: 'Start' },
+    doing: { title: 'In progress', hint: 'Highest priority first' },
+    done:  { title: 'Done', hint: 'Recently completed first' }
+  };
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+  // ---------- Data ----------
+  let tasks = load();
+  function load() {
+    try { const d = JSON.parse(localStorage.getItem(KEY)); return Array.isArray(d) ? d.map(normalize).filter(Boolean) : []; }
+    catch { return []; }
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(tasks)); }
+  function normalize(t) {
+    if (!t || typeof t !== 'object' || !String(t.title || '').trim()) return null;
+    const now = Date.now();
+    const clamp = (n, lo, hi, d) => { n = Number(n); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+    const stage = ['inbox', 'next', 'doing', 'done'].includes(t.stage) ? t.stage : 'inbox';
+    return {
+      id: String(t.id || uid()),
+      title: String(t.title).trim().slice(0, 200),
+      value: Math.round(clamp(t.value, 1, 10, 5)),
+      urgency: Math.round(clamp(t.urgency, 1, 3, 1)),
+      effort: clamp(t.effort, 0.25, 10000, 1),
+      stage,
+      created: Number(t.created) || now,
+      modified: Number(t.modified) || now,
+      completed: stage === 'done' ? (Number(t.completed) || Number(t.modified) || now) : null
+    };
+  }
+  const priority = (t) => Math.pow(t.value / Math.max(t.effort, 0.25), t.urgency);
+  function fmtScore(n) {
+    if (n >= 10000) return (n / 1000).toFixed(0) + 'k';
+    if (n >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+    if (n >= 100) return n.toFixed(0);
+    if (n >= 10) return n.toFixed(1);
+    return n.toFixed(2);
+  }
+  const fmtHours = (h) => (Math.round(h * 100) / 100) + 'h';
+  function sorted(stage) {
+    const list = tasks.filter((t) => t.stage === stage);
+    if (stage === 'inbox') return list.sort((a, b) => b.modified - a.modified);
+    if (stage === 'done') return list.sort((a, b) => (b.completed || 0) - (a.completed || 0));
+    return list.sort((a, b) => priority(b) - priority(a) || b.modified - a.modified);
+  }
+  function update(id, patch) {
+    const t = tasks.find((x) => x.id === id); if (!t) return;
+    const wasDone = t.stage === 'done';
+    Object.assign(t, patch, { modified: Date.now() });
+    if (t.stage === 'done' && !wasDone) t.completed = Date.now();
+    if (t.stage !== 'done') t.completed = null;
+    save();
+  }
+
+  // ---------- View & Continuous Roll State ----------
+  const count = (s) => tasks.filter((t) => t.stage === s).length;
+  let view = count('doing') ? 'doing' : count('next') ? 'next' : 'inbox';
+  let rollIndex = ROLL_STAGES.indexOf(view);
+  if (rollIndex < 0) rollIndex = 0;
+  let isAnimatingRoll = false;
+
+  const rollViewport = $('rollViewport');
+
+  function getRollIndices(currIdx) {
+    const prevIdx = (currIdx + 2) % 3;
+    const nextIdx = (currIdx + 1) % 3;
+    return { prevIdx, currIdx, nextIdx };
+  }
+
+  function setPaneTransform(pane, x, withTransition, durationMs = 280) {
+    if (!pane) return;
+    pane.style.transition = withTransition ? `transform ${durationMs}ms cubic-bezier(0.16, 1, 0.3, 1)` : 'none';
+    pane.style.transform = `translate3d(${x}px, 0, 0)`;
+  }
+
+  function updateRollPositions(dx = 0, withTransition = false) {
+    if (view === 'done') {
+      $('pane-done').style.display = 'block';
+      $('pane-done').style.transform = 'translate3d(0, 0, 0)';
+      ROLL_STAGES.forEach((s) => { const p = $(`pane-${s}`); if (p) p.style.display = 'none'; });
+      return;
+    }
+    $('pane-done').style.display = 'none';
+    ROLL_STAGES.forEach((s) => { const p = $(`pane-${s}`); if (p) p.style.display = 'block'; });
+
+    const W = rollViewport.clientWidth || window.innerWidth;
+    const { prevIdx, currIdx, nextIdx } = getRollIndices(rollIndex);
+    const prevPane = $(`pane-${ROLL_STAGES[prevIdx]}`);
+    const currPane = $(`pane-${ROLL_STAGES[currIdx]}`);
+    const nextPane = $(`pane-${ROLL_STAGES[nextIdx]}`);
+
+    setPaneTransform(currPane, dx, withTransition);
+    setPaneTransform(nextPane, W + dx, withTransition);
+    setPaneTransform(prevPane, -W + dx, withTransition);
+  }
+
+  function rollToStage(targetStage, forceDir = null) {
+    if (isAnimatingRoll) return;
+    if (targetStage === 'done') {
+      view = 'done';
+      updateRollPositions(0, false);
+      render();
+      return;
+    }
+
+    const targetIdx = ROLL_STAGES.indexOf(targetStage);
+    if (targetIdx < 0) return;
+
+    if (view === 'done') {
+      view = targetStage;
+      rollIndex = targetIdx;
+      updateRollPositions(0, false);
+      render();
+      return;
+    }
+
+    if (targetIdx === rollIndex) {
+      updateRollPositions(0, false);
+      return;
+    }
+
+    const W = rollViewport.clientWidth || window.innerWidth;
+    const { prevIdx, currIdx, nextIdx } = getRollIndices(rollIndex);
+    let dir = forceDir;
+    if (!dir) {
+      if (targetIdx === nextIdx) dir = 'left';
+      else if (targetIdx === prevIdx) dir = 'right';
+      else dir = 'left';
+    }
+
+    isAnimatingRoll = true;
+    const currPane = $(`pane-${ROLL_STAGES[currIdx]}`);
+    const targetPane = $(`pane-${targetStage}`);
+
+    if (dir === 'left') {
+      setPaneTransform(targetPane, W, false);
+      targetPane.getBoundingClientRect(); // reflow
+      setPaneTransform(currPane, -W, true, 300);
+      setPaneTransform(targetPane, 0, true, 300);
+    } else {
+      setPaneTransform(targetPane, -W, false);
+      targetPane.getBoundingClientRect(); // reflow
+      setPaneTransform(currPane, W, true, 300);
+      setPaneTransform(targetPane, 0, true, 300);
+    }
+
+    setTimeout(() => {
+      rollIndex = targetIdx;
+      view = targetStage;
+      updateRollPositions(0, false);
+      isAnimatingRoll = false;
+      render();
+    }, 300);
+  }
+
+  function finishRoll(dx, vx) {
+    const W = rollViewport.clientWidth || window.innerWidth;
+    const threshold = W * 0.22;
+    const velocityThreshold = 0.35;
+
+    if (dx < -threshold || (dx < -20 && vx < -velocityThreshold)) {
+      // Roll to Next
+      const { prevIdx, currIdx, nextIdx } = getRollIndices(rollIndex);
+      const currPane = $(`pane-${ROLL_STAGES[currIdx]}`);
+      const nextPane = $(`pane-${ROLL_STAGES[nextIdx]}`);
+      const prevPane = $(`pane-${ROLL_STAGES[prevIdx]}`);
+
+      isAnimatingRoll = true;
+      setPaneTransform(currPane, -W, true, 280);
+      setPaneTransform(nextPane, 0, true, 280);
+      setPaneTransform(prevPane, -2 * W, true, 280);
+
+      setTimeout(() => {
+        rollIndex = nextIdx;
+        view = ROLL_STAGES[rollIndex];
+        updateRollPositions(0, false);
+        isAnimatingRoll = false;
+        render();
+      }, 280);
+    } else if (dx > threshold || (dx > 20 && vx > velocityThreshold)) {
+      // Roll to Prev
+      const { prevIdx, currIdx, nextIdx } = getRollIndices(rollIndex);
+      const currPane = $(`pane-${ROLL_STAGES[currIdx]}`);
+      const nextPane = $(`pane-${ROLL_STAGES[nextIdx]}`);
+      const prevPane = $(`pane-${ROLL_STAGES[prevIdx]}`);
+
+      isAnimatingRoll = true;
+      setPaneTransform(currPane, W, true, 280);
+      setPaneTransform(prevPane, 0, true, 280);
+      setPaneTransform(nextPane, 2 * W, true, 280);
+
+      setTimeout(() => {
+        rollIndex = prevIdx;
+        view = ROLL_STAGES[rollIndex];
+        updateRollPositions(0, false);
+        isAnimatingRoll = false;
+        render();
+      }, 280);
+    } else {
+      // Snap back
+      updateRollPositions(0, true);
+      setTimeout(() => { updateRollPositions(0, false); }, 280);
+    }
+  }
+
+  // ---------- Render ----------
+  function renderCard(t, v) {
+    const done = t.stage === 'done';
+    const move = v.next ? `<button class="move" data-act="move" aria-label="Move to ${VIEWS[v.next].title}">${v.nextLabel}
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></svg></button>` : '';
+    return `<li class="card${done ? ' done' : ''}" data-id="${esc(t.id)}">
+      <button class="check${done ? ' on' : ''}" data-act="toggle" aria-label="${done ? 'Mark not done' : 'Mark done'}">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>
+      </button>
+      <button class="body" data-act="edit">
+        <div class="title">${esc(t.title)}</div>
+        <div class="meta">
+          <span title="Value">★ ${t.value}</span>
+          <span class="u${t.urgency}" title="Urgency ${t.urgency}"><span class="dots"><i></i><i></i><i></i></span></span>
+          <span title="Effort">⏱ ${fmtHours(t.effort)}</span>
+        </div>
+      </button>
+      <div class="side"><span class="score" title="Weighted priority">${fmtScore(priority(t))}</span>${move}</div>
+    </li>`;
+  }
+
+  const empties = {
+    inbox: ['Inbox is empty', 'Capture anything on your mind with the + button.'],
+    next: ['Nothing queued', 'Move tasks here from the Inbox when you plan to do them.'],
+    doing: ['Nothing in progress', 'Start a task from Next to see it here.'],
+    done: ['No finished tasks yet', 'Tick the circle on any task to complete it.']
+  };
+
+  function renderStagePane(stage) {
+    const v = VIEWS[stage], items = sorted(stage);
+    const listEl = $(`list-${stage}`), emptyEl = $(`empty-${stage}`);
+    if (listEl) listEl.innerHTML = items.map((t) => renderCard(t, v)).join('');
+    if (emptyEl) {
+      const addBtn = stage !== 'done' ? `<button type="button" class="empty-btn" data-empty-add="${stage}">+ Add task</button>` : '';
+      emptyEl.innerHTML = items.length ? '' : `<div class="empty">
+        <svg width="56" height="56" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg>
+        <strong>${empties[stage][0]}</strong>${empties[stage][1]}
+        ${addBtn ? `<div>${addBtn}</div>` : ''}</div>`;
+    }
+  }
+
+  function render() {
+    const v = VIEWS[view];
+    const items = sorted(view);
+    $('viewTitle').textContent = v.title;
+    $('viewCount').textContent = items.length ? items.length : '';
+
+    // Update Roll Dots in header
+    document.querySelectorAll('.roll-dot').forEach((d) => {
+      d.classList.toggle('active', d.dataset.stage === view);
+    });
+    $('rollDots').style.display = view === 'done' ? 'none' : 'flex';
+
+    // Update Badges
+    ['inbox', 'next', 'doing', 'done'].forEach((s) => {
+      const n = count(s);
+      document.querySelectorAll(`[data-badge="${s}"]`).forEach((b) => {
+        b.textContent = n || '';
+        b.style.display = n ? '' : 'none';
+      });
+    });
+
+    // Update Folder items active state
+    document.querySelectorAll('.folder-item').forEach((b) => {
+      b.classList.toggle('active', b.dataset.view === view);
+    });
+
+    $('doneCount').textContent = count('done');
+    $('doneBtn').classList.toggle('active', view === 'done');
+    $('fab').style.display = view === 'done' ? 'none' : '';
+
+    // Render list contents in all panes
+    ['inbox', 'next', 'doing', 'done'].forEach(renderStagePane);
+  }
+
+  function go(v) {
+    rollToStage(v);
+  }
+
+  // ---------- Gesture & Swiping Handling (Continuous Roll) ----------
+  let touchStartX = 0, touchStartY = 0, touchStartTime = 0;
+  let isSwiping = false, isScrolling = false, suppressClick = false;
+
+  rollViewport.addEventListener('touchstart', (e) => {
+    if (isAnimatingRoll || view === 'done') return;
+    if (e.touches.length > 1) return;
+    const touch = e.touches[0];
+    touchStartX = touch.clientX;
+    touchStartY = touch.clientY;
+    touchStartTime = Date.now();
+    isSwiping = false;
+    isScrolling = false;
+    suppressClick = false;
+  }, { passive: true });
+
+  rollViewport.addEventListener('touchmove', (e) => {
+    if (isAnimatingRoll || view === 'done' || isScrolling) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - touchStartX;
+    const dy = touch.clientY - touchStartY;
+
+    if (!isSwiping) {
+      if (Math.hypot(dx, dy) > 8) {
+        if (Math.abs(dx) > Math.abs(dy) * 1.1) {
+          isSwiping = true;
+          suppressClick = true;
+          rollViewport.classList.add('is-swiping');
+        } else {
+          isScrolling = true;
+          return;
+        }
+      }
+    }
+
+    if (isSwiping) {
+      e.preventDefault();
+      updateRollPositions(dx, false);
+    }
+  }, { passive: false });
+
+  rollViewport.addEventListener('touchend', (e) => {
+    if (isAnimatingRoll || view === 'done') return;
+    rollViewport.classList.remove('is-swiping');
+    if (isSwiping) {
+      const touch = e.changedTouches[0];
+      const dx = touch.clientX - touchStartX;
+      const dt = Math.max(1, Date.now() - touchStartTime);
+      const vx = dx / dt;
+      finishRoll(dx, vx);
+      setTimeout(() => { suppressClick = false; }, 120);
+    }
+    isSwiping = false;
+    isScrolling = false;
+  });
+
+  rollViewport.addEventListener('touchcancel', () => {
+    if (isSwiping) {
+      rollViewport.classList.remove('is-swiping');
+      updateRollPositions(0, true);
+      setTimeout(() => { updateRollPositions(0, false); suppressClick = false; }, 280);
+    }
+    isSwiping = false;
+    isScrolling = false;
+  });
+
+  // Desktop Mouse Drag Swiping for seamless testing
+  let isMouseDown = false, mouseStartX = 0, mouseStartTime = 0;
+  rollViewport.addEventListener('mousedown', (e) => {
+    if (isAnimatingRoll || view === 'done') return;
+    if (e.button !== 0 || e.target.closest('button, input, a, .check')) return;
+    isMouseDown = true;
+    mouseStartX = e.clientX;
+    mouseStartTime = Date.now();
+    isSwiping = false;
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!isMouseDown) return;
+    const dx = e.clientX - mouseStartX;
+    if (!isSwiping && Math.abs(dx) > 8) {
+      isSwiping = true;
+      suppressClick = true;
+      rollViewport.classList.add('is-swiping');
+    }
+    if (isSwiping) {
+      updateRollPositions(dx, false);
+    }
+  });
+  window.addEventListener('mouseup', (e) => {
+    if (!isMouseDown) return;
+    isMouseDown = false;
+    rollViewport.classList.remove('is-swiping');
+    if (isSwiping) {
+      const dx = e.clientX - mouseStartX;
+      const dt = Math.max(1, Date.now() - mouseStartTime);
+      const vx = dx / dt;
+      finishRoll(dx, vx);
+      setTimeout(() => { suppressClick = false; }, 120);
+    }
+    isSwiping = false;
+  });
+
+  // Window resize: re-position panes cleanly
+  window.addEventListener('resize', () => {
+    if (!isAnimatingRoll && !isSwiping) updateRollPositions(0, false);
+  });
+
+  // Prevent accidental card clicks after swiping
+  document.addEventListener('click', (e) => {
+    if (suppressClick) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+
+  // Roll dots click handling
+  document.querySelectorAll('.roll-dot').forEach((dot) => {
+    dot.addEventListener('click', () => {
+      rollToStage(dot.dataset.stage);
+    });
+  });
+
+  // ---------- Collapsible Folder Menu ----------
+  function toggleFolderMenu(open) {
+    const isOpen = open !== undefined ? open : !$('folderMenu').classList.contains('open');
+    $('folderMenu').classList.toggle('open', isOpen);
+    $('folderBtn').classList.toggle('open', isOpen);
+    $('folderBtn').setAttribute('aria-expanded', String(isOpen));
+    $('folderScrim').classList.toggle('open', isOpen);
+  }
+
+  $('folderBtn').onclick = () => toggleFolderMenu();
+  $('folderCloseBtn').onclick = () => toggleFolderMenu(false);
+  $('folderScrim').onclick = () => toggleFolderMenu(false);
+
+  document.querySelectorAll('.folder-item').forEach((item) => {
+    item.addEventListener('click', () => {
+      const target = item.dataset.view;
+      toggleFolderMenu(false);
+      rollToStage(target);
+    });
+  });
+
+  // ---------- List Interactions (Delegated) ----------
+  $('mainContainer').addEventListener('click', (e) => {
+    const emptyBtn = e.target.closest('[data-empty-add]');
+    if (emptyBtn) {
+      return openSheet(null, emptyBtn.dataset.emptyAdd);
+    }
+
+    const btn = e.target.closest('[data-act]'); if (!btn) return;
+    const card = btn.closest('.card'); if (!card) return;
+    const id = card.dataset.id, t = tasks.find((x) => x.id === id); if (!t) return;
+    const act = btn.dataset.act;
+
+    if (act === 'edit') return openSheet(t);
+    const prev = t.stage;
+    if (act === 'toggle') {
+      const to = prev === 'done' ? 'doing' : 'done';
+      update(id, { stage: to });
+      toast(to === 'done' ? 'Marked done' : 'Moved to In progress', () => { update(id, { stage: prev }); render(); });
+    } else if (act === 'move') {
+      const to = VIEWS[prev].next;
+      update(id, { stage: to });
+      toast(`Moved to ${VIEWS[to].title}`, () => { update(id, { stage: prev }); render(); });
+    }
+    render();
+  });
+
+  $('fab').onclick = () => openSheet(null, view === 'done' ? 'inbox' : view);
+
+  // ---------- Toast ----------
+  let toastTimer;
+  function toast(msg, undo) {
+    $('toastMsg').textContent = msg;
+    const a = $('toastAction'); a.textContent = undo ? 'Undo' : '';
+    a.onclick = () => { hideToast(); undo && undo(); };
+    $('toast').classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 3500);
+  }
+  function hideToast() { $('toast').classList.remove('show'); }
+
+  // ---------- Drawer ----------
+  const openDrawer = (o) => { $('drawer').classList.toggle('open', o); $('drawerScrim').classList.toggle('open', o); };
+  $('menuBtn').onclick = () => openDrawer(true);
+  $('drawerScrim').onclick = () => openDrawer(false);
+  $('doneBtn').onclick = () => { openDrawer(false); rollToStage('done'); };
+
+  // ---------- Theme ----------
+  const mq = matchMedia('(prefers-color-scheme: dark)');
+  function applyTheme() {
+    const t = localStorage.getItem(THEME_KEY) || 'system';
+    const dark = t === 'dark' || (t === 'system' && mq.matches);
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    document.querySelector('meta[name="theme-color"]').content = dark ? '#0f1115' : '#f6f7f9';
+    document.querySelectorAll('[data-theme-opt]').forEach((b) => b.classList.toggle('on', b.dataset.themeOpt === t));
+  }
+  document.querySelectorAll('[data-theme-opt]').forEach((b) => b.onclick = () => { localStorage.setItem(THEME_KEY, b.dataset.themeOpt); applyTheme(); });
+  mq.addEventListener('change', applyTheme);
+  applyTheme();
+
+  // ---------- Export / Import ----------
+  $('exportBtn').onclick = () => {
+    const data = JSON.stringify({ app: 'focus', version: 1, exportedAt: new Date().toISOString(), tasks }, null, 2);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+    a.download = `focus-tasks-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    openDrawer(false); toast(`Exported ${tasks.length} task${tasks.length === 1 ? '' : 's'}`);
+  };
+  $('importBtn').onclick = () => $('importFile').click();
+  $('importFile').onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+    try {
+      const raw = JSON.parse(await file.text());
+      const arr = Array.isArray(raw) ? raw : raw && Array.isArray(raw.tasks) ? raw.tasks : null;
+      if (!arr) throw new Error('No tasks found');
+      const incoming = arr.map(normalize).filter(Boolean);
+      if (tasks.length && !confirm(`Import ${incoming.length} task(s)? This replaces your ${tasks.length} current task(s).`)) return;
+      const backup = tasks;
+      tasks = incoming; save(); openDrawer(false);
+      view = count('doing') ? 'doing' : count('next') ? 'next' : 'inbox';
+      rollIndex = Math.max(0, ROLL_STAGES.indexOf(view));
+      updateRollPositions(0, false);
+      render();
+      toast(`Imported ${incoming.length} task${incoming.length === 1 ? '' : 's'}`, () => {
+        tasks = backup; save();
+        updateRollPositions(0, false);
+        render();
+      });
+    } catch (err) {
+      alert('Could not import this file. Please choose a JSON file exported from Focus.');
+    }
+  };
+
+  // ---------- Sheet (add / edit) ----------
+  let editing = null, form = {};
+  function openSheet(t, targetStage = null) {
+    editing = t ? t.id : null;
+    const defaultStage = targetStage || (view === 'done' ? 'inbox' : view);
+    form = t ? { ...t } : { title: '', value: 5, urgency: 2, effort: 1, stage: defaultStage };
+    $('sheetTitle').textContent = t ? 'Edit task' : `New task · ${VIEWS[form.stage].title}`;
+    $('fTitle').value = form.title;
+    $('fValue').value = form.value;
+    $('fEffort').value = form.effort;
+    $('deleteBtn').style.display = t ? '' : 'none';
+    syncForm();
+    $('sheet').classList.add('open'); $('sheetScrim').classList.add('open');
+    if (!t) setTimeout(() => $('fTitle').focus(), 60);
+  }
+  function closeSheet() { $('sheet').classList.remove('open'); $('sheetScrim').classList.remove('open'); $('fTitle').blur(); }
+  function syncForm() {
+    form.title = $('fTitle').value;
+    form.value = Number($('fValue').value);
+    const eff = parseFloat($('fEffort').value);
+    form.effort = Number.isFinite(eff) && eff > 0 ? eff : 0.25;
+    $('fValueOut').textContent = form.value;
+    document.querySelectorAll('#fUrgency button').forEach((b) => b.classList.toggle('on', Number(b.dataset.u) === form.urgency));
+    document.querySelectorAll('#fStage button').forEach((b) => b.classList.toggle('on', b.dataset.s === form.stage));
+    $('fScore').textContent = fmtScore(priority(form));
+    $('saveBtn').disabled = !form.title.trim();
+  }
+  ['fTitle', 'fValue', 'fEffort'].forEach((id) => $(id).addEventListener('input', syncForm));
+  document.querySelectorAll('#fUrgency button').forEach((b) => b.onclick = () => { form.urgency = Number(b.dataset.u); syncForm(); });
+  document.querySelectorAll('#fStage button').forEach((b) => b.onclick = () => { form.stage = b.dataset.s; syncForm(); });
+  const step = (d) => {
+    const cur = parseFloat($('fEffort').value) || 0;
+    const inc = cur < 1 || (cur === 1 && d < 0) ? 0.25 : cur < 4 || (cur === 4 && d < 0) ? 0.5 : 1;
+    $('fEffort').value = Math.max(0.25, Math.round((cur + d * inc) * 100) / 100); syncForm();
+  };
+  $('effMinus').onclick = () => step(-1);
+  $('effPlus').onclick = () => step(1);
+  $('cancelBtn').onclick = closeSheet;
+  $('sheetScrim').onclick = closeSheet;
+  $('sheet').addEventListener('submit', (e) => {
+    e.preventDefault(); syncForm();
+    if (!form.title.trim()) return;
+    const data = { title: form.title.trim(), value: form.value, urgency: form.urgency, effort: Math.max(0.25, form.effort), stage: form.stage };
+    if (editing) update(editing, data);
+    else { const now = Date.now(); tasks.push(normalize({ ...data, id: uid(), created: now, modified: now, completed: data.stage === 'done' ? now : null })); save(); }
+    closeSheet();
+    if (!editing && form.stage !== view) toast(`Added to ${VIEWS[form.stage].title}`);
+    render();
+  });
+  $('deleteBtn').onclick = () => {
+    const idx = tasks.findIndex((x) => x.id === editing); if (idx < 0) return;
+    const [removed] = tasks.splice(idx, 1); save(); closeSheet(); render();
+    toast('Task deleted', () => { tasks.splice(idx, 0, removed); save(); render(); });
+  };
+
+  // Keyboard navigation
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      closeSheet();
+      openDrawer(false);
+      toggleFolderMenu(false);
+    } else if (!editing && !$('drawer').classList.contains('open') && !$('folderMenu').classList.contains('open') && !$('sheet').classList.contains('open')) {
+      if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') {
+        if (e.key === 'ArrowLeft') {
+          const { prevIdx } = getRollIndices(rollIndex);
+          rollToStage(ROLL_STAGES[prevIdx], 'right');
+        } else if (e.key === 'ArrowRight') {
+          const { nextIdx } = getRollIndices(rollIndex);
+          rollToStage(ROLL_STAGES[nextIdx], 'left');
+        }
+      }
+    }
+  });
+
+  // Keep multiple tabs/windows in sync
+  window.addEventListener('storage', (e) => {
+    if (e.key === KEY) { tasks = load(); render(); }
+    if (e.key === THEME_KEY) applyTheme();
+  });
+
+  // Initialize view layout
+  updateRollPositions(0, false);
+  render();
+
+  if ('serviceWorker' in navigator) window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+})();
+</script>
+</body>
+</html>
